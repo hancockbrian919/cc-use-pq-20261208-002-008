@@ -21,7 +21,14 @@ function run(command, ...args) {
   const result = spawnSync(process.execPath, [file, command, ...args], { encoding: 'utf8' });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout);
+  return JSON.parse(result.stdout.split('\n').find(line => line.startsWith('{')));
+}
+
+function runFail(command, ...args) {
+  const result = spawnSync(process.execPath, [file, command, ...args], { encoding: 'utf8' });
+  if (result.error) throw result.error;
+  assert.notEqual(result.status, 0);
+  return JSON.parse(result.stderr.split('\n').find(line => line.startsWith('{')));
 }
 
 function key(name) {
@@ -44,10 +51,15 @@ function sample() {
     fields: [{ name: 'heat', use: 'rounded', places: 1 }, { name: 'pressure', use: 'copy', places: 0 }],
     startMinute: 0, endMinute: 1440, dailyBytes: 50000, permitMinutes: 2, maxSampleAgeMinutes: 30
   };
+  const backup = {
+    ...route, id: 'backup', zone: 'line-b', purpose: 'diagnostic',
+    endpoint: 'backup.example.invalid', pin: digest('backup-host')
+  };
   run('init', ...control, ...now(0), '--input', jsonFile('desk-profile', { issuerKey: deskKey.publicKey }));
   run('relay-init', ...local, '--input',
     jsonFile('relay-profile', { issuerKey: deskKey.publicKey, witnessKey: witness.publicKey }));
-  run('activate', ...control, ...now(0), '--input', jsonFile('policy-one', { version: 1, routes: [route] }));
+  run('activate', ...control, ...now(0),
+    '--input', jsonFile('policy-one', { version: 1, routes: [route, backup] }));
   const trust = run('policy-identity', ...control, '--version', '1');
   const reserved = run('reserve', ...control, ...now(10), '--input', jsonFile('batch', source));
   assert.deepEqual(reserved.removed, ['internal']);
@@ -70,11 +82,59 @@ function sample() {
   assert.equal(repeat.replayed, true);
   assert.equal(Object.hasOwn(repeat, 'payload'), false);
 
+  // 按线路信任暂停与有限恢复：不替换整份策略、不影响其他线路。
+  const hold = run('reserve', ...control, ...now(36),
+    '--input', jsonFile('trust-hold', { ...source, id: 'trust-hold' }));
+  const backupRequest = { ...source, id: 'trust-backup', route: 'backup', zone: 'line-b', purpose: 'diagnostic' };
+  const backupHold = run('reserve', ...control, ...now(37), '--input', jsonFile('trust-backup', backupRequest));
+  run('trust-suspend', ...control, ...now(38),
+    '--input', jsonFile('suspension', { route: 'analysis', reason: 'peer-origin-unclear' }));
+  const blocked = runFail('reserve', ...control, ...now(39),
+    '--input', jsonFile('trust-blocked', { ...source, id: 'trust-blocked' }));
+  assert.equal(blocked.code, 'route_suspended');
+  const pendingView = run('trust-pending', ...control, '--route', 'analysis');
+  assert.equal(pendingView.entries.some(item => item.id === hold.id && item.blocked), true);
+  // 资料齐全的备用线路现行预留照常可取。
+  const backupChannel = digest('backup-connection');
+  const backupObserved = {
+    id: backupHold.id, route: 'backup', version: backupHold.version, payloadHash: backupHold.payloadHash,
+    endpoint: backup.endpoint, port: backup.port, pin: backup.pin, tls: '1.3', verified: true,
+    observedAt: baseline + 40, channel: backupChannel
+  };
+  const backupProof = run('relay-attest', ...local, ...now(41),
+    '--input', jsonFile('backup-observed', backupObserved), '--key', witness.path);
+  const backupOut = run('depart', ...control, ...now(42), '--id', backupHold.id,
+    '--key', deskKey.path, '--input', jsonFile('backup-proof', backupProof));
+  assert.equal(backupOut.permit.body.reviewScope, null);
+  // 仅取得该范围接收端资料后有限恢复。
+  run('trust-resume', ...control, ...now(43), '--input', jsonFile('resumption', {
+    route: 'analysis', zone: 'line-a', purpose: 'forecast',
+    evidence: { source: 'peer-review', reference: digest('verified-receiver'), observedAt: baseline + 42 }
+  }));
+  const reopened = run('reserve', ...control, ...now(44),
+    '--input', jsonFile('trust-resumed-req', { ...source, id: 'trust-resumed' }));
+  const resumedChannel = digest('resumed-connection');
+  const resumedObserved = {
+    id: reopened.id, route: route.id, version: reopened.version, payloadHash: reopened.payloadHash,
+    endpoint: route.endpoint, port: route.port, pin: route.pin, tls: '1.3', verified: true,
+    observedAt: baseline + 45, channel: resumedChannel
+  };
+  const resumedProof = run('relay-attest', ...local, ...now(46),
+    '--input', jsonFile('resumed-observed', resumedObserved), '--key', witness.path);
+  const resumedOut = run('depart', ...control, ...now(47), '--id', reopened.id,
+    '--key', deskKey.path, '--input', jsonFile('resumed-proof', resumedProof));
+  assert.equal(resumedOut.permit.body.reviewScope.zone, 'line-a');
+  assert.equal(resumedOut.permit.body.reviewScope.purpose, 'forecast');
+  const resumedView = run('trust-resumed', ...control, '--route', 'analysis');
+  assert.equal(resumedView.entries[0].eligible.some(item => item.id === hold.id), true);
+  const trustSummary = { resumedScope: resumedOut.permit.body.reviewScope };
+
   const next = jsonFile('policy-two', { version: 2, routes: [{ ...route, dailyBytes: reserved.bytes }] });
-  const preview = run('preview', ...control, ...now(40), '--input', next);
-  assert.equal(preview.routes[0].willCancel, 1);
-  assert.equal(preview.routes[0].proposedHeadroom, 0);
-  run('activate', ...control, ...now(40), '--input', next);
+  const preview = run('preview', ...control, ...now(48), '--input', next);
+  const analysisPreview = preview.routes.find(item => item.id === 'analysis');
+  assert.ok(analysisPreview.willCancel >= 1);
+  assert.equal(analysisPreview.proposedHeadroom, 0);
+  run('activate', ...control, ...now(48), '--input', next);
   const removed = run('status', ...control, ...now(50), '--id', pending.id);
   assert.equal(removed.state, 'cancelled');
   const unknown = run('uncertain', ...control, ...now(130000), '--id', reserved.id);
@@ -88,9 +148,11 @@ function sample() {
   assert.equal(verified.observation, 'delivered');
   const audit = run('audit', ...control);
   assert.equal(audit.ok, true);
+
   process.stdout.write(JSON.stringify({
     removed: reserved.removed, olderReservation: removed.state, heldDuringUncertainty: unknown.charged,
-    lateOutcome: verified.observation, audit: audit.ok
+    lateOutcome: verified.observation, audit: audit.ok,
+    resumedScope: trustSummary.resumedScope
   }) + '\n');
 }
 

@@ -38,8 +38,8 @@ export function request(id = 'batch-a', changes = {}) {
   };
 }
 
-export function setup(t, { options, durable = false } = {}) {
-  const keys = identities();
+export function setup(t, { options, durable = false, extraRoutes = [], keys: provided = null } = {}) {
+  const keys = provided ?? identities();
   const root = durable ? mkdtempSync(join(tmpdir(), 'egress-tests-')) : null;
   const path = root ? join(root, 'desk.sqlite') : ':memory:';
   const relayPath = root ? join(root, 'relay.sqlite') : ':memory:';
@@ -54,7 +54,7 @@ export function setup(t, { options, durable = false } = {}) {
   const relay = add(openRelay(relayPath));
   const line = route(keys.witness, options);
   initialize(db, { issuerKey: keys.desk.publicKey }, start);
-  activatePolicy(db, { version: 1, routes: [line] }, start);
+  activatePolicy(db, { version: 1, routes: [line, ...extraRoutes] }, start);
   installRelay(relay, { issuerKey: keys.desk.publicKey, witnessKey: keys.witness.publicKey });
   return { db, relay, root, path, relayPath, keys, line, add, close };
 }

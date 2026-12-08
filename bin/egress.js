@@ -7,6 +7,9 @@ import { estimateRequest } from '../lib/intake/profile.js';
 import { openDesk } from '../lib/database.js';
 import { initialize, activatePolicy } from '../lib/policy/activate.js';
 import { previewPolicy } from '../lib/policy/preview.js';
+import {
+  deliveryTrust, investigationTrust, pendingTrust, resumeRoute, resumedTrust, suspendRoute, trustStatus
+} from '../lib/policy/trust.js';
 import { ingestResults } from '../lib/dispatch/import-results.js';
 import { operationsQueue } from '../lib/dispatch/worklist.js';
 import { stage, cancel, sweep } from '../lib/dispatch/stage.js';
@@ -35,6 +38,17 @@ const commands = {
   'init': [openDesk, ['input'], ['now'], (a, db) => initialize(db, a.input, a.now)],
   'activate': [openDesk, ['input'], ['now'], (a, db) => activatePolicy(db, a.input, a.now)],
   'preview': [openDesk, ['input'], ['now'], (a, db) => previewPolicy(db, a.input, a.now)],
+  'trust-suspend': [openDesk, ['input'], ['now'], (a, db) => suspendRoute(db, a.input, a.now)],
+  'trust-resume': [openDesk, ['input'], ['now'], (a, db) => resumeRoute(db, a.input, a.now)],
+  'trust-status': [openDesk, [], ['route','limit'], (a, db) => trustStatus(db, { route: a.route })],
+  'trust-pending': [openDesk, [], ['route','after-id','limit'], (a, db) =>
+    pendingTrust(db, { route: a.route, after: a['after-id'], limit: a.limit })],
+  'trust-resumed': [openDesk, [], ['route','after','limit'], (a, db) =>
+    resumedTrust(db, { route: a.route, after: a.after, limit: a.limit })],
+  'trust-deliveries': [openDesk, [], ['route','after-id','limit'], (a, db) =>
+    deliveryTrust(db, { route: a.route, after: a['after-id'], limit: a.limit })],
+  'trust-history': [openDesk, [], ['route','after-id','limit'], (a, db) =>
+    investigationTrust(db, { route: a.route, after: a['after-id'], limit: a.limit })],
   'estimate': [openDesk, ['input'], ['now'], (a, db) => estimateRequest(db, a.input, a.now)],
   'reserve': [openDesk, ['input'], ['now'], (a, db) => stage(db, a.input, a.now)],
   'cancel': [openDesk, ['id'], ['now'], (a, db) => cancel(db, a.id, a.now)],
