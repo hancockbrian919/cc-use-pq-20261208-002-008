@@ -1,0 +1,12 @@
+{
+  "name": "telemetry-egress-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node":"22.23.4"},
+  "scripts": {
+    "test":"node --test tests/*.test.js",
+    "build":"node tools/syntax.js",
+    "acceptance":"node tools/acceptance.js"
+  }
+}

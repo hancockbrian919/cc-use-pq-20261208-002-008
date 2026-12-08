@@ -1,0 +1,11 @@
+{
+  "id":"trend-batch-a",
+  "route":"analysis",
+  "zone":"line-a",
+  "purpose":"forecast",
+  "required":["heat"],
+  "measurements":[
+    {"sensor":"sensor-a", "at":1796691600000, "metrics":{"heat":10.125,"pressure":8.45,"internal":123}},
+    {"sensor":"sensor-b", "at":1796691600000, "metrics":{"heat":10.375,"pressure":8.65,"internal":456}}
+  ]
+}
